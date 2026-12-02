@@ -5,7 +5,7 @@
 
 server {
     -- A server name for players to identify your server.
-    name = "Unnamed server",
+    name = "Revelade Server",
 
     -- Default connection information:
     --   Game Server socket binds to UDP 0.0.0.0:16960 
@@ -80,9 +80,16 @@ module "rr.masterclient" {
     -- Different name to use in the masterlist
     serverName = nil,
 
-    -- Masterserver info
-    host = nil,
-    port = nil,
+    -- Masterserver info: the client master is 216.49.129.62:16962 (coded
+    -- into the v1.1.4 client). The shipped default
+    -- servers.rr.theintercooler.com is stale -- clients never look there.
+    -- NOTE: the current master speaks GET /register (query args) and
+    -- POST /servers (JSON); this module POSTs a form body to /register and
+    -- expects uuid+password back, so it cannot register on its own. The
+    -- PowerShell registrar sidecar (rev-registrar.ps1) is the registration
+    -- path until this module is rewritten for the current master.
+    host = "216.49.129.62",
+    port = 16962,
     registerPath = nil,
     updatePath = nil,
     unRegisterPath = nil
