@@ -714,7 +714,7 @@ static const int msgsizes[] =               // size inclusive message token, 0 f
 #define RR_SERVINFO_PORT 16961
 
 #define RR_MASTER_PORT 16962
-#define RR_MASTER_HOST "rr.master.theintercooler.com"
+#define RR_MASTER_HOST "216.49.129.62"
 
 #define PROTOCOL_VERSION 267            // bump when protocol changes
 #define DEMO_VERSION 1                  // bump when demo format changes
