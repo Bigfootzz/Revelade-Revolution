@@ -89,7 +89,11 @@ CONFIGURE_FILE(
 pkg_check_modules(ENET REQUIRED libenet)
 pkg_check_modules(UV REQUIRED libuv)
 pkg_check_modules(YAJL REQUIRED yajl)
-link_directories(${ENET_LIBRARY_DIRS} ${UV_LIBRARY_DIRS} ${YAJL_LIBRARY_DIRS})
+# NOTE: ${UV_LIBRARY_DIRS} MUST come first. The win-deps prefix also ships a
+# libuv 1.48 libuv.a, and the -l:libuv.a from the 0.10 pkg-config file resolves
+# by -L search order — the 0.10 archive must win or the luvit objects fail to
+# link (uv_last_error, uv_*_bind6, ... are 0.10-only symbols).
+link_directories(${UV_LIBRARY_DIRS} ${ENET_LIBRARY_DIRS} ${YAJL_LIBRARY_DIRS})
 find_path(HTTP_PARSER_INCLUDE_DIRS http_parser.h)
 find_library(HTTP_PARSER_LIBRARIES http_parser)
 if(NOT HTTP_PARSER_INCLUDE_DIRS OR NOT HTTP_PARSER_LIBRARIES)
@@ -119,9 +123,13 @@ if(${BUILD_CLIENT})
     message(STATUS "Using system Bullet (${BULLET_LIBRARIES})")
 endif()
 
+# NOTE: ${UV_INCLUDE_DIRS} MUST come first. The win-deps prefix also ships a
+# libuv 1.48 uv.h at its top-level include dir (via ENET's include path), and
+# the server's luvit runtime targets libuv 0.10 — the 0.10 uv.h must win the
+# #include "uv.h" lookup everywhere in this build.
 include_directories(
-    ${ENET_INCLUDE_DIRS}
     ${UV_INCLUDE_DIRS}
+    ${ENET_INCLUDE_DIRS}
     ${LUVIT_INCLUDE_DIRS}
     ${TOMCRYPT_INCLUDE_DIRS}
     ${YAJL_INCLUDE_DIRS}

@@ -482,8 +482,15 @@ void serverslice(bool dedicated, uint timeout)   // main server update, called f
         uv_run(loop, UV_RUN_NOWAIT);
         if(enet_host_check_events(serverhost, &event) <= 0)
         {
+            /* libuv 0.10 has no uv_loop_alive(), and its Windows
+               uv_backend_timeout() is a stub that always returns 0 (which
+               would force timeout to 0 and busy-spin the loop). Only apply
+               the timeout adjustment on libuv >= 1.0; under 0.10 the 4 ms
+               enet timeout bounds any libuv timer delay to 4 ms. */
+#if UV_VERSION_MAJOR >= 1
             int uvTimeout = uv_loop_alive(loop) ? uv_backend_timeout(loop) : -1;
             if(uvTimeout != -1) timeout = min(timeout, (uint)uvTimeout);
+#endif
             if(enet_host_service(serverhost, &event, timeout) <= 0) break;
             serviced = true;
         }

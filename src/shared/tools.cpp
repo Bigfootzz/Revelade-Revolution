@@ -275,10 +275,13 @@ void findRootDirectory(const char *magic)
         }
 
         conoutf(CON_INIT, "Trying install path %s", start);
-        int err = uv_chdir(start);
-        if (err < 0)
+        /* libuv 0.10: uv_chdir returns uv_err_t (success code UV_OK) and
+           uv_err_name/uv_strerror take uv_err_t; the 1.x int-returning form
+           does not apply to this build. */
+        uv_err_t err = uv_chdir(start);
+        if (err.code != UV_OK)
         {
-            fatal("unable to change directory! (%i: %s) %s", err, uv_err_name(err), uv_strerror(err));
+            fatal("unable to change directory! (%i: %s) %s", err.code, uv_err_name(err), uv_strerror(err));
         }
 
         if(oldEnd) *oldEnd = ':';

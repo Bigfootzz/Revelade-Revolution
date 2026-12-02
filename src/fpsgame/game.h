@@ -299,10 +299,14 @@ inline const GameMode *getGameModeS(const char *shortName)
     return NULL;
 }
 
-#ifdef CLIENT
-
+/* DEFAULT_MAP/DEFAULT_MODE are also needed by the standalone server:
+   fpsgame/server.cpp rotatemap() falls back to DEFAULT_MAP when no map
+   rotation is configured, and the #ifdef CLIENT guard below left it
+   undefined in a -DSERVER build (so the server never compiled). */
 #define DEFAULT_MAP "reinc"
 #define DEFAULT_MODE 7
+
+#ifdef CLIENT
 
 /**
  * Paths to the models
