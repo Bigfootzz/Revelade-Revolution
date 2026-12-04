@@ -88,7 +88,11 @@ namespace serverbrowser
     {
         const char *uuid;
         bool wasUpdated;
+        bool isLan;       // discovered via LAN broadcast, not from the master list
+        int lastLanSeen;  // totalmillis of the last LAN reply (LAN servers only)
         vector<ServerField> info;
+
+        ServerInfo() : uuid(NULL), wasUpdated(false), isLan(false), lastLanSeen(0) {}
 
         ~ServerInfo()
         {
@@ -331,10 +335,11 @@ namespace serverbrowser
             {
                 connection->status = MasterServerConnection::Connected;
             
-                //Time out servers
+                //Time out servers (LAN servers are pruned by the LAN
+                //refresh below, not by the master fetch)
                 enumerate(servers, ServerInfo *, server,
                 {
-                    if (!server->wasUpdated)
+                    if (!server->wasUpdated && !server->isLan)
                     {
                         servers.remove(server->uuid);
                         delete server;
@@ -555,8 +560,211 @@ namespace serverbrowser
     }
     #undef find_key
     
+    // ---- LAN server discovery (search LAN) ----
+    // Restored client-side LAN discovery, removed in the 2014 server-browser
+    // rewrite (commit 723add5 "Restructure svn."). This is ADDITIVE: it runs
+    // alongside the HTTP master client above and does not touch it, the
+    // engine core, threading, or rendering. The dedicated server already
+    // answers LAN info requests on port 16959 (server::laninfoport()); this
+    // only re-adds the client half: a UDP broadcast ping plus a reply parser
+    // that adds responders to the same server list the master client fills,
+    // so LAN servers show up in the browser next to master-listed ones and
+    // are joined by their LAN IP (no master, no Tailscale, no public IP).
+    // Known limitation: 255.255.255.255 broadcasts can be blocked by client
+    // isolation, AP settings, or multi-subnet setups.
+    // The socket is created once, non-blocking, and reused; the receive
+    // drain below never blocks, so the LAN poll cannot stall the HTTP
+    // master fetch.
+
+    VARP(searchlan, 0, 0, 1);
+    VARP(lanpingrate, 1000, 5000, 60000);
+
+    // Tracks the ping values we sent, so a reply is only accepted if it
+    // echoes one of our own recent broadcast pings. The attempt is NOT
+    // consumed on match: every server on the LAN echoes the same value.
+    struct pingattempts
+    {
+        enum { MAXATTEMPTS = 2 };
+
+        int offset, attempts[MAXATTEMPTS];
+
+        pingattempts() : offset(0) { clearattempts(); }
+
+        void clearattempts() { memset(attempts, 0, sizeof(attempts)); }
+
+        void setoffset() { offset = 1 + rnd(0xFFFFFF); }
+
+        int encodeping(int millis)
+        {
+            millis += offset;
+            return millis ? millis : 1;
+        }
+
+        int decodeping(int val)
+        {
+            return val - offset;
+        }
+
+        int addattempt(int millis)
+        {
+            int val = encodeping(millis);
+            loopk(MAXATTEMPTS-1) attempts[k+1] = attempts[k];
+            attempts[0] = val;
+            return val;
+        }
+
+        bool checkattempt(int val, bool del = true)
+        {
+            if(val) loopk(MAXATTEMPTS) if(attempts[k] == val)
+            {
+                if(del) attempts[k] = 0;
+                return true;
+            }
+            return false;
+        }
+    };
+
+    static ENetSocket lanpingsock = ENET_SOCKET_NULL;
+    static pingattempts lanpings;
+    static int lastLanPing = 0;
+
+    #define LAN_SERVER_TIMEOUT 30000  // drop a LAN server not heard from in 30s
+
+    static void setLanField(ServerInfo *si, const char *key, const char *value)
+    {
+        loopv(si->info) if(!strcmp(si->info[i].key, key)) { copystring(si->info[i].value, value); return; }
+        ServerField &f = si->info.add();
+        copystring(f.key, key);
+        copystring(f.value, value);
+    }
+
+    static void setLanField(ServerInfo *si, const char *key, int value)
+    {
+        defformatstring(v)("%d", value);
+        setLanField(si, key, v);
+    }
+
+    static void pinglanservers()
+    {
+        if(lanpingsock == ENET_SOCKET_NULL)
+        {
+            lanpingsock = enet_socket_create(ENET_SOCKET_TYPE_DATAGRAM);
+            if(lanpingsock == ENET_SOCKET_NULL)
+            {
+                lastLanPing = totalmillis;
+                return;
+            }
+            enet_socket_set_option(lanpingsock, ENET_SOCKOPT_NONBLOCK, 1);
+            enet_socket_set_option(lanpingsock, ENET_SOCKOPT_BROADCAST, 1);
+            lanpings.setoffset();
+        }
+
+        ENetBuffer buf;
+        uchar ping[MAXTRANS];
+        ucharbuf p(ping, sizeof(ping));
+        putint(p, lanpings.addattempt(totalmillis));
+
+        ENetAddress address;
+        address.host = ENET_HOST_BROADCAST;
+        address.port = server::laninfoport();
+        buf.data = ping;
+        buf.dataLength = p.length();
+        enet_socket_send(lanpingsock, &address, &buf, 1);
+
+        lastLanPing = totalmillis;
+    }
+
+    static void checklanpings()
+    {
+        if(lanpingsock == ENET_SOCKET_NULL) return;
+        enet_uint32 events = ENET_SOCKET_WAIT_RECEIVE;
+        ENetBuffer buf;
+        ENetAddress addr;
+        uchar ping[MAXTRANS];
+        char text[MAXTRANS];
+        buf.data = ping;
+        buf.dataLength = sizeof(ping);
+        while(enet_socket_wait(lanpingsock, &events, 0) >= 0 && events)
+        {
+            int len = enet_socket_receive(lanpingsock, &addr, &buf, 1);
+            if(len <= 0) return;
+            ucharbuf p(ping, len);
+            int millis = getint(p);
+            if(!lanpings.checkattempt(millis, false)) continue;
+            millis = lanpings.decodeping(millis);
+            int rtt = clamp(totalmillis - millis, 0, totalmillis);
+
+            // The reply comes from the server-info port; the game port is one less.
+            int gameport = server::serverport(addr.port);
+            string ipstr;
+            if(enet_address_get_host_ip(&addr, ipstr, sizeof(ipstr)) != 0) continue;
+
+            int numplayers = getint(p);
+            int numattr = getint(p);
+            vector<int> attr;
+            loopj(numattr) { int a = getint(p); if(p.overread()) break; attr.add(a); }
+            if(p.overread()) continue;
+            string mapname, sdesc;
+            getstring(text, p);
+            filtertext(mapname, text, false);
+            getstring(text, p);
+            filtertext(sdesc, text);
+            if(p.overread()) continue;
+
+            int gamemode = attr.length() > 1 ? attr[1] : 0;
+            int maxplayers = attr.length() > 3 ? attr[3] : 0;
+
+            defformatstring(uuid)("lan-%s:%d", ipstr, gameport);
+            ServerInfo *si = NULL;
+            ServerInfo **found = servers.access(uuid);
+            if(found) si = *found;
+            if(!si)
+            {
+                si = new ServerInfo;
+                si->uuid = newstring(uuid);
+                si->isLan = true;
+                servers[si->uuid] = si;
+            }
+            si->lastLanSeen = totalmillis;
+
+            // The browser UI reads server.host for its connect command, so
+            // LAN servers carry the LAN IP as both ip and host.
+            setLanField(si, "uuid", uuid);
+            setLanField(si, "name", sdesc);
+            setLanField(si, "ip", ipstr);
+            setLanField(si, "host", ipstr);
+            setLanField(si, "port", gameport);
+            setLanField(si, "playercount", numplayers);
+            setLanField(si, "maxplayers", maxplayers);
+            setLanField(si, "map", mapname);
+            setLanField(si, "mapname", mapname);
+            setLanField(si, "gamemode", gamemode);
+            setLanField(si, "mode", gamemode);
+            setLanField(si, "ping", rtt);
+        }
+    }
+
+    // Called every frame while the server browser is open (from loopServers):
+    // broadcast a ping at most every lanpingrate ms, drain any replies
+    // without blocking, and drop LAN servers that stopped answering.
+    static void refreshlan()
+    {
+        if(searchlan && totalmillis - lastLanPing >= lanpingrate) pinglanservers();
+        checklanpings();
+        enumerate(servers, ServerInfo *, server,
+        {
+            if(server->isLan && totalmillis - server->lastLanSeen > LAN_SERVER_TIMEOUT)
+            {
+                servers.remove(server->uuid);
+                delete server;
+            }
+        });
+    }
+
     void loopServers (ident *id, uint *body)
     {
+        refreshlan();
+
         vector<ServerInfo *> sortedServers;
 
         enumerate(servers, ServerInfo *, v, {
