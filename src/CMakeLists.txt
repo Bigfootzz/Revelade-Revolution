@@ -87,6 +87,20 @@ CONFIGURE_FILE(
 
 # Bundled libraries/ dir is not in the repo; use system packages instead.
 pkg_check_modules(ENET REQUIRED libenet)
+# libuv 0.10 for the Windows client build: src/shared/tools.cpp uses the
+# 0.10 uv_err_t / UV_OK API (commit 4ceb060), and the dedicated server is
+# already built against libuv 0.10 (~/workspace/rev-dedicated/libuv-0.10/
+# prefix). The win-deps prefix ships libuv 1.48, which has no uv_err_t, so
+# the 0.10 pkg-config dir must come first in the pkg-config search or the
+# client fails to compile tools.cpp. This matches the server build's
+# configure (0.10 prefix first in PKG_CONFIG_PATH). Guarded to Windows and
+# to the 0.10 .pc file existing, so native/Linux builds are unaffected.
+if(BUILD_TARGET_WINDOWS)
+    set(LIBUV010_PKGCONFIG "/home/hatch/workspace/rev-dedicated/libuv-0.10/prefix/lib/pkgconfig" CACHE PATH "libuv 0.10 pkg-config dir (client build uses 0.10, like the server)")
+    if(EXISTS "${LIBUV010_PKGCONFIG}/libuv.pc")
+        set(ENV{PKG_CONFIG_PATH} "${LIBUV010_PKGCONFIG}:$ENV{PKG_CONFIG_PATH}")
+    endif()
+endif()
 pkg_check_modules(UV REQUIRED libuv)
 pkg_check_modules(YAJL REQUIRED yajl)
 # NOTE: ${UV_LIBRARY_DIRS} MUST come first. The win-deps prefix also ships a

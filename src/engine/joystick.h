@@ -308,7 +308,7 @@ namespace input
             if(err < 0)
             {
                 fd = -1;
-                printf("Could not open camera file %i: %s\n", err, uv_strerror(err));
+                printf("Could not open camera file %i: %s\n", err, uv_strerror(uv_last_error(uv_default_loop())));
             }
             else
             {
@@ -323,7 +323,7 @@ namespace input
             if(err < 0)
             {
                 fd = -1;
-                printf("Could not read camera file %i: %s\n", err, uv_strerror(err));
+                printf("Could not read camera file %i: %s\n", err, uv_strerror(uv_last_error(uv_default_loop())));
             }
             else if(req->result > 0)
             {

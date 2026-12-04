@@ -71,7 +71,7 @@ namespace serverbrowser
         if(status < 0)
         {
             //MasterServerConnection *con = (MasterServerConnection *)req->data;
-            conoutf(CON_ERROR, "Could not send GET %s: %s\n", uv_err_name(status), uv_strerror(status));
+            conoutf(CON_ERROR, "Could not send GET %s: %s\n", uv_err_name(uv_last_error(uv_default_loop())), uv_strerror(uv_last_error(uv_default_loop())));
         }
         //delete[] req->buf.base;
         //delete req->buf;
@@ -166,14 +166,13 @@ namespace serverbrowser
         int err = 0;
         if((err = uv_write(req, (uv_stream_t *)con->handle, &buf, 1, writeCallback)) < 0)
         {
-            conoutf(CON_ERROR, "Could not send master request %s: %s\n", uv_err_name(err), uv_strerror(err));
+            conoutf(CON_ERROR, "Could not send master request %s: %s\n", uv_err_name(uv_last_error(uv_default_loop())), uv_strerror(uv_last_error(uv_default_loop())));
         }
     }
     
-    static void allocCallback(uv_handle_t* handle, size_t suggested_size, uv_buf_t *buf)
+    static uv_buf_t allocCallback(uv_handle_t* handle, size_t suggested_size)
     {
-        buf->base = new char [suggested_size];
-        buf->len = suggested_size;
+        return uv_buf_init(new char[suggested_size], suggested_size);
     }
     struct ParsingContext
     {
@@ -356,7 +355,7 @@ namespace serverbrowser
         return 0;
     }
     
-    static void readCallback(uv_stream_t* stream, ssize_t nread, const uv_buf_t *buf)
+    static void readCallback(uv_stream_t* stream, ssize_t nread, uv_buf_t buf)
     {
         MasterServerConnection *con = (MasterServerConnection *)stream->data;
         
@@ -370,7 +369,7 @@ namespace serverbrowser
         settings.on_body = readBodyCallback;
         settings.on_message_complete = completeBodyCallback;
         
-        ssize_t parsed = http_parser_execute(con->parser, &settings, buf->base, nread);
+        ssize_t parsed = http_parser_execute(con->parser, &settings, buf.base, nread);
         
         if(parsed != nread)
         {
@@ -379,7 +378,7 @@ namespace serverbrowser
             
             //Add \0 terminator
             char *string = newstring(nread);
-            strncpy(string, buf->base, nread);
+            strncpy(string, buf.base, nread);
             string[nread+1] = '\0';
 
             conoutf(CON_ERROR, "Chunk:\n%s", string);
@@ -388,7 +387,7 @@ namespace serverbrowser
             
         }
 
-        delete[] buf->base;
+        delete[] buf.base;
     }
     
     static void connectCallback(uv_connect_t* req, int status)
@@ -397,7 +396,7 @@ namespace serverbrowser
         
         if(status != 0)
         {
-            conoutf(CON_ERROR, "Could not connect to master %s: %s\n", uv_err_name(status), uv_strerror(status));
+            conoutf(CON_ERROR, "Could not connect to master %s: %s\n", uv_err_name(uv_last_error(uv_default_loop())), uv_strerror(uv_last_error(uv_default_loop())));
             con->status = MasterServerConnection::Failed;
         }
         else
@@ -415,7 +414,7 @@ namespace serverbrowser
         
         if (status < -1)
         {
-            conoutf(CON_ERROR, "Could not resolve master host %s: %s\n", uv_err_name(status), uv_strerror(status));
+            conoutf(CON_ERROR, "Could not resolve master host %s: %s\n", uv_err_name(uv_last_error(uv_default_loop())), uv_strerror(uv_last_error(uv_default_loop())));
             con->status = MasterServerConnection::Failed;
         }
         else
@@ -429,7 +428,7 @@ namespace serverbrowser
             con->handle->data = con;
             uv_tcp_init(con->loop, con->handle);
             
-            uv_tcp_connect(req, con->handle, res->ai_addr, connectCallback);
+            uv_tcp_connect(req, con->handle, *(struct sockaddr_in*)res->ai_addr, connectCallback);
         }
         
         uv_freeaddrinfo(res);
@@ -469,7 +468,7 @@ namespace serverbrowser
             int error = 0;
             if ((error = uv_getaddrinfo(connection->loop, req, resolvedMasterCallback, name, port, hints)) < 0)
             {
-                conoutf(CON_ERROR, "Could not start resolving the master host: %s: %s\n", uv_err_name(error), uv_strerror(error));
+                conoutf(CON_ERROR, "Could not start resolving the master host: %s: %s\n", uv_err_name(uv_last_error(uv_default_loop())), uv_strerror(uv_last_error(uv_default_loop())));
                 DELETEP(connection);
                 delete req;
             }
@@ -819,7 +818,7 @@ namespace serverbrowser
         return 0;
     }
     
-    static void readVersionCallback(uv_stream_t* stream, ssize_t nread, const uv_buf_t *buf)
+    static void readVersionCallback(uv_stream_t* stream, ssize_t nread, uv_buf_t buf)
     {
         if( nread < 0 )
         {
@@ -832,7 +831,7 @@ namespace serverbrowser
         settings.on_body = readBodyVersionCallback;
         settings.on_message_complete = completeVersionBodyCallback;
 
-        ssize_t parsed = http_parser_execute(lastversionParser, &settings, buf->base, nread);
+        ssize_t parsed = http_parser_execute(lastversionParser, &settings, buf.base, nread);
 
         if(parsed != nread)
         {
@@ -840,7 +839,7 @@ namespace serverbrowser
 
             //Add \0 terminator
             char *string = newstring(nread);
-            strncpy(string, buf->base, nread);
+            strncpy(string, buf.base, nread);
             string[nread+1] = '\0';
 
             conoutf(CON_ERROR, "Chunk:\n%s", string);
@@ -849,7 +848,7 @@ namespace serverbrowser
 
         }
 
-        delete[] buf->base;
+        delete[] buf.base;
     }
     static void writeVersionGet(uv_stream_t *stream)
     {
@@ -902,7 +901,7 @@ namespace serverbrowser
         int err = 0;
         if((err = uv_write(req, stream, &buf, 1, writeCallback)) < 0)
         {
-            conoutf(CON_ERROR, "Could not send master request %s: %s\n", uv_err_name(err), uv_strerror(err));
+            conoutf(CON_ERROR, "Could not send master request %s: %s\n", uv_err_name(uv_last_error(uv_default_loop())), uv_strerror(uv_last_error(uv_default_loop())));
         }
     }
     
@@ -910,7 +909,7 @@ namespace serverbrowser
     {
         if(status < 0)
         {
-            conoutf(CON_ERROR, "Could not connect to master %s: %s\n", uv_err_name(status), uv_strerror(status));
+            conoutf(CON_ERROR, "Could not connect to master %s: %s\n", uv_err_name(uv_last_error(uv_default_loop())), uv_strerror(uv_last_error(uv_default_loop())));
         }
         else
         {
@@ -925,7 +924,7 @@ namespace serverbrowser
     {
         if (status < 0)
         {
-            conoutf(CON_ERROR, "Could not resolve master host %s: %s\n", uv_err_name(status), uv_strerror(status));
+            conoutf(CON_ERROR, "Could not resolve master host %s: %s\n", uv_err_name(uv_last_error(uv_default_loop())), uv_strerror(uv_last_error(uv_default_loop())));
         }
         else
         {
@@ -934,7 +933,7 @@ namespace serverbrowser
             uv_tcp_t *handle = new uv_tcp_t;
             uv_tcp_init(resolver->loop, handle);
 
-            uv_tcp_connect(req, handle, res->ai_addr, connectVersionCallback);
+            uv_tcp_connect(req, handle, *(struct sockaddr_in*)res->ai_addr, connectVersionCallback);
         }
 
         uv_freeaddrinfo(res);
@@ -966,7 +965,7 @@ namespace serverbrowser
             int err = 0;
             if ((err = uv_getaddrinfo(uv_default_loop(), req, resolvedVersionMasterCallback, name, port, hints)) < 0)
             {
-                conoutf(CON_ERROR, "Could not start resolving the master host %s: %s\n", uv_err_name(err), uv_strerror(err));
+                conoutf(CON_ERROR, "Could not start resolving the master host %s: %s\n", uv_err_name(uv_last_error(uv_default_loop())), uv_strerror(uv_last_error(uv_default_loop())));
                 delete req;
             }
             

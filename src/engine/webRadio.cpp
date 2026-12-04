@@ -131,7 +131,7 @@ namespace webRadio
     /**
      * Callback called on receiving a tcp chunk.
      */
-    static void readCallback(uv_stream_t *stream, ssize_t nread, const uv_buf_t *buf)
+    static void readCallback(uv_stream_t* stream, ssize_t nread, uv_buf_t buf)
     {
         static http_parser_settings httpParserSettings = {0};
         httpParserSettings.on_body = readBodyCallback;
@@ -145,8 +145,8 @@ namespace webRadio
             return;
         }
 
-        char *bufferString = buf->base;
-        size_t bufferLen = buf->len;
+        char *bufferString = buf.base;
+        size_t bufferLen = buf.len;
 
         int skip = 0;
         if(con->httpParser.nread == 0 && bufferString[0] == 'I' && bufferString[1] == 'C' && bufferString[2] == 'Y' && bufferString[3] == ' ' && bufferString[4] == '2' && bufferString[5] == '0' && bufferString[6] == '0' && bufferString[7] == ' ' && bufferString[8] == 'O' && bufferString[9] == 'K' && bufferString[10] == '\r' && bufferString[11] == '\n')
@@ -192,10 +192,9 @@ namespace webRadio
     /**
      * Callback called when uv wants another chunk
      */
-    static void allocCallback(uv_handle_t* handle, size_t suggested_size, uv_buf_t *buf)
+    static uv_buf_t allocCallback(uv_handle_t* handle, size_t suggested_size)
     {
-        buf->base = new char [suggested_size];
-        buf->len = suggested_size;
+        return uv_buf_init(new char[suggested_size], suggested_size);
     }
    
     /**
@@ -206,7 +205,7 @@ namespace webRadio
         if(status < 0)
         {
             ConnectionData *con = (ConnectionData *)req->data;
-            conoutf(CON_ERROR, "Could not send GET %s: %s\n", uv_err_name(status), uv_strerror(status));
+            conoutf(CON_ERROR, "Could not send GET %s: %s\n", uv_err_name(uv_last_error(uv_default_loop())), uv_strerror(uv_last_error(uv_default_loop())));
             uv_close((uv_handle_t *)&con->stream, closeCallback);
         }
         //delete[] req->buf.base;
@@ -223,7 +222,7 @@ namespace webRadio
        
         if(status < 0)
         {
-            conoutf(CON_ERROR, "Could not connect to web radio %s: %s\n", uv_err_name(status), uv_strerror(status));
+            conoutf(CON_ERROR, "Could not connect to web radio %s: %s\n", uv_err_name(uv_last_error(uv_default_loop())), uv_strerror(uv_last_error(uv_default_loop())));
         }
         else
         {
@@ -271,7 +270,7 @@ namespace webRadio
             int result = 0;
             if((result = uv_write(req, (uv_stream_t *)&con->stream, &buf, 1, writeCallback)) < 0)
             {
-                conoutf(CON_ERROR, "Could not send master request %s: %s\n", uv_err_name(result), uv_strerror(result));
+                conoutf(CON_ERROR, "Could not send master request %s: %s\n", uv_err_name(uv_last_error(uv_default_loop())), uv_strerror(uv_last_error(uv_default_loop())));
                 uv_close((uv_handle_t *)&con->stream, closeCallback);
                 return;
             }
@@ -290,7 +289,7 @@ namespace webRadio
         ConnectionData *con = (ConnectionData *)resolver->data;
         if (status < 0)
         {
-            conoutf(CON_ERROR, "Could not resolve radio host %s: %s\n", uv_err_name(status), uv_strerror(status));
+            conoutf(CON_ERROR, "Could not resolve radio host %s: %s\n", uv_err_name(uv_last_error(uv_default_loop())), uv_strerror(uv_last_error(uv_default_loop())));
             freeConnection(con);
             return;
         }
@@ -306,7 +305,7 @@ namespace webRadio
             uv_tcp_init(resolver->loop, &con->stream);
             con->stream.data = con;
            
-            uv_tcp_connect(req, &con->stream, res->ai_addr, connectCallback);
+            uv_tcp_connect(req, &con->stream, *(struct sockaddr_in*)res->ai_addr, connectCallback);
         }
        
         uv_freeaddrinfo(res);
@@ -333,7 +332,7 @@ namespace webRadio
         int status = 0;
         if ((status = uv_getaddrinfo(uv_default_loop(), req, resolvedMasterCallback, name, port, &hints)) < 0)
         {
-            conoutf(CON_ERROR, "Could not start resolving the web radio host: %s: %s\n", uv_err_name(status), uv_strerror(status));
+            conoutf(CON_ERROR, "Could not start resolving the web radio host: %s: %s\n", uv_err_name(uv_last_error(uv_default_loop())), uv_strerror(uv_last_error(uv_default_loop())));
             freeConnection(data);
             delete req;
         }

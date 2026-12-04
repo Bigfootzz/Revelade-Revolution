@@ -91,7 +91,7 @@ static void resolveCallback(uv_getaddrinfo_t *resolver, int status, struct addri
 
     if (status < 0)
     {
-        conoutf(CON_ERROR, "getaddrinfo callback error %s: %s\n", uv_err_name(status), uv_strerror(status));
+        conoutf(CON_ERROR, "getaddrinfo callback error %s: %s\n", uv_err_name(uv_last_error(uv_default_loop())), uv_strerror(uv_last_error(uv_default_loop())));
     }
     else
     {
@@ -173,7 +173,7 @@ void connectserv(const char *servername, int serverport, const char *serverpassw
         int err = 0;
         if((err = uv_getaddrinfo(loop, resolver, resolveCallback, servername, lookupPort, hints)) < 0)
         {
-            conoutf("getaddrinfo call error %s: %s\n", uv_err_name(err), uv_strerror(err));
+            conoutf("getaddrinfo call error %s: %s\n", uv_err_name(uv_last_error(uv_default_loop())), uv_strerror(uv_last_error(uv_default_loop())));
             return;
         }
     }
